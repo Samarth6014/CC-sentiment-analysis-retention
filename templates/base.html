@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}ShopSense{% endblock %} | ShopSense</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/store.css') }}">
+</head>
+<body>
+    <nav class="navbar">
+        <a class="brand" href="{{ url_for('home') }}">
+            <div class="brand-icon">S</div>
+            <span>shop<strong>sense</strong></span>
+        </a>
+        <div class="nav-links">
+            <a href="{{ url_for('home') }}" class="{{ 'active' if request.endpoint in ['home', 'product'] }}">Shop</a>
+            <a href="{{ url_for('dashboard') }}" class="{{ 'active' if request.endpoint == 'dashboard' }}">Seller dashboard</a>
+            <a href="{{ url_for('lab') }}" class="{{ 'active' if request.endpoint == 'lab' }}">Sentiment lab</a>
+        </div>
+    </nav>
+
+    <main class="container">
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer>
+        <p>SHOPSENSE</p>
+        <p>Sentiment-driven customer retention for e-commerce.</p>
+        <p>Flask · TextBlob · SQLite · Deployed on AWS EC2</p>
+    </footer>
+</body>
+</html>

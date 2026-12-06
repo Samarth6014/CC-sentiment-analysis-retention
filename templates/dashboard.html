@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Seller dashboard{% endblock %}
+{% block content %}
+<section class="page-heading">
+    <span class="eyebrow">SELLER DASHBOARD</span>
+    <h1>Customer sentiment &amp; retention</h1>
+    <p class="muted">Every review is scored automatically. Negative reviews create a follow-up case
+       so no unhappy customer slips away.</p>
+</section>
+
+<section class="stats-grid">
+    <div class="stat card"><span class="metric-label">TOTAL REVIEWS</span><h3>{{ totals.total or 0 }}</h3></div>
+    <div class="stat card"><span class="metric-label">SATISFACTION</span><h3>{{ satisfaction }}%</h3><p class="muted">positive reviews</p></div>
+    <div class="stat card"><span class="metric-label">AT-RISK CUSTOMERS</span><h3>{{ totals.negative or 0 }}</h3><p class="muted">negative reviews</p></div>
+    <div class="stat card"><span class="metric-label">OPEN FOLLOW-UPS</span><h3 class="{{ 'alert' if totals.open_cases }}">{{ totals.open_cases or 0 }}</h3><p class="muted">need contact</p></div>
+</section>
+
+<section class="card">
+    <h2>Sentiment split</h2>
+    {% set t = totals.total or 1 %}
+    <div class="split-bar">
+        <div class="seg positive" style="width: {{ 100 * (totals.positive or 0) / t }}%"></div>
+        <div class="seg neutral" style="width: {{ 100 * (totals.neutral or 0) / t }}%"></div>
+        <div class="seg negative" style="width: {{ 100 * (totals.negative or 0) / t }}%"></div>
+    </div>
+    <div class="split-legend">
+        <span><i class="dot positive"></i>Positive {{ totals.positive or 0 }}</span>
+        <span><i class="dot neutral"></i>Neutral {{ totals.neutral or 0 }}</span>
+        <span><i class="dot negative"></i>Negative {{ totals.negative or 0 }}</span>
+    </div>
+</section>
+
+<section class="card">
+    <h2>Product sentiment</h2>
+    <table>
+        <thead><tr><th>Product</th><th>Reviews</th><th>Avg rating</th><th>Avg polarity</th><th>Positive</th><th>Neutral</th><th>Negative</th></tr></thead>
+        <tbody>
+        {% for p in products %}
+        <tr>
+            <td>{{ p.icon }} {{ p.name }}</td>
+            <td>{{ p.review_count }}</td>
+            <td>{{ p.avg_rating if p.avg_rating is not none else '–' }}</td>
+            <td class="{{ 'neg-text' if p.avg_polarity is not none and p.avg_polarity < 0 }}">{{ p.avg_polarity if p.avg_polarity is not none else '–' }}</td>
+            <td>{{ p.positive or 0 }}</td>
+            <td>{{ p.neutral or 0 }}</td>
+            <td>{{ p.negative or 0 }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</section>
+
+<section class="card">
+    <h2>At-risk customers</h2>
+    <p class="muted">Customers who left a negative review. Each received a 20% win-back coupon automatically.</p>
+    <table>
+        <thead><tr><th>Customer</th><th>Product</th><th>Review</th><th>Coupon sent</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+        {% for r in at_risk %}
+        <tr>
+            <td><strong>{{ r.customer_name }}</strong><br><span class="muted small">{{ r.customer_email }}</span></td>
+            <td>{{ r.product_name }}</td>
+            <td class="review-cell">{{ r.review_text }}</td>
+            <td><code>{{ r.coupon_code }}</code></td>
+            <td><span class="pill {{ 'negative' if r.follow_up_status == 'Open' else 'positive' }}">{{ r.follow_up_status }}</span></td>
+            <td>
+                {% if r.follow_up_status == 'Open' %}
+                <form method="post" action="{{ url_for('resolve', review_id=r.id) }}">
+                    <button class="btn small" type="submit">Mark contacted</button>
+                </form>
+                {% endif %}
+            </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="muted">No at-risk customers. 🎉</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</section>
+{% endblock %}

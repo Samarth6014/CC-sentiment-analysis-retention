@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Shop{% endblock %}
+{% block content %}
+<section class="hero">
+    <span class="eyebrow">EVERY REVIEW IS HEARD</span>
+    <h1>Shop with confidence.<br><span>We listen to every word.</span></h1>
+    <p>Each review is read by our sentiment engine. Unhappy customers get an instant
+       win-back offer and a personal follow-up, and happy ones get rewards to share.</p>
+</section>
+
+<section class="product-grid">
+    {% for p in products %}
+    <a class="product-card" href="{{ url_for('product', product_id=p.id) }}">
+        <div class="product-image">{{ p.icon }}</div>
+        <div class="product-body">
+            <span class="category">{{ p.category }}</span>
+            <h3>{{ p.name }}</h3>
+            <p class="price">₹{{ "{:,}".format(p.price) }}</p>
+            <div class="product-meta">
+                {% if p.review_count %}
+                <span>★ {{ p.avg_rating }} · {{ p.review_count }} review{{ 's' if p.review_count != 1 }}</span>
+                {% set mood = 'positive' if p.avg_polarity > 0 else ('negative' if p.avg_polarity < 0 else 'neutral') %}
+                <span class="pill {{ mood }}">{{ mood|capitalize }} mood</span>
+                {% else %}
+                <span>No reviews yet</span>
+                {% endif %}
+            </div>
+        </div>
+    </a>
+    {% endfor %}
+</section>
+{% endblock %}
