@@ -22,7 +22,8 @@ at-risk customers, each with a "Mark contacted" button.
 - Seller dashboard: total reviews, satisfaction %, at-risk customers, open follow-ups, per-product polarity
 - Sentiment Lab: the original SmartText AI analyser page for testing any text
 - REST API: `POST /api/analyze`
-- SQLite database (created automatically with sample reviews, no external setup)
+- **Supabase** (cloud PostgreSQL) database, with automatic fallback to a local SQLite file if Supabase keys are not set
+- Sample reviews are added automatically on first run, so the dashboard is never empty
 
 ## Tech stack
 
@@ -31,7 +32,7 @@ at-risk customers, each with a "Mark contacted" button.
 | Frontend | HTML (Jinja2 templates), CSS, JavaScript |
 | Backend | Python, Flask |
 | Sentiment analysis | TextBlob + custom negation/phrase rules |
-| Database | SQLite |
+| Database | Supabase (PostgreSQL), SQLite fallback |
 | App server | Gunicorn |
 | Reverse proxy | Nginx |
 | Cloud hosting | AWS EC2 (Ubuntu) |
@@ -43,7 +44,7 @@ at-risk customers, each with a "Mark contacted" button.
 Customer browser ──HTTP:80──> Nginx (EC2) ──> Gunicorn :8000 ──> Flask app
                                                                   ├── Sentiment engine (TextBlob + rules)
                                                                   ├── Retention logic (coupons, follow-ups)
-                                                                  └── SQLite database
+                                                                  └── Supabase (cloud DB) / SQLite fallback
 ```
 
 ## Pages and API
@@ -60,7 +61,10 @@ Customer browser ──HTTP:80──> Nginx (EC2) ──> Gunicorn :8000 ──>
 ## Project structure
 
 ```
-├── app.py                 # Flask app: sentiment engine, retention logic, routes, database
+├── app.py                 # Flask app: sentiment engine, retention logic, routes
+├── storage.py             # database layer: Supabase or SQLite
+├── supabase_schema.sql    # run once in Supabase SQL Editor
+├── .env.example           # copy to .env and add Supabase keys
 ├── requirements.txt
 ├── templates/
 │   ├── base.html          # shared layout + navigation
@@ -76,12 +80,29 @@ Customer browser ──HTTP:80──> Nginx (EC2) ──> Gunicorn :8000 ──>
     └── nginx-shopsense.conf
 ```
 
+## Supabase setup
+
+1. Open your Supabase project → **SQL Editor** → **New query**, paste the contents of
+   `supabase_schema.sql` and click **Run**. This creates the `reviews` table (and `text_analyses`
+   if you don't already have it).
+2. Project **Settings → API**: copy the **Project URL** and the **anon/public key**.
+3. Create a `.env` file (copy `.env.example`) and fill in:
+   ```
+   SUPABASE_URL=https://xxxx.supabase.co
+   SUPABASE_KEY=your-anon-key
+   ```
+
+The seller dashboard shows which database is active (**Database: Supabase**). If the keys are missing
+or wrong, or the table doesn't exist, the app logs a warning and uses SQLite, so it never crashes.
+`.env` is in `.gitignore`: never commit your keys.
+
 ## Run locally
 
 ```bash
 python -m venv venv
 venv\Scripts\activate            # Windows   (Linux/Mac: source venv/bin/activate)
 pip install -r requirements.txt
+copy .env.example .env           # Linux/Mac: cp .env.example .env, then add your Supabase keys
 python app.py
 ```
 
@@ -112,7 +133,13 @@ cd shopsense
 bash deploy/setup_ec2.sh
 ```
 
-### 4. Open the app
+### 4. Add your Supabase keys
+```bash
+nano .env          # paste SUPABASE_URL and SUPABASE_KEY, save with Ctrl+O, Enter, Ctrl+X
+sudo systemctl restart shopsense
+```
+
+### 5. Open the app
 `http://<PUBLIC-IP>` (http, not https)
 
 ### Update after a new push
@@ -135,6 +162,7 @@ curl http://127.0.0.1:8000/health     # test gunicorn directly
 | Page keeps loading / times out | Add the HTTP port 80 inbound rule to the security group |
 | `502 Bad Gateway` | App not running: check `sudo journalctl -u shopsense -n 50` |
 | Nginx welcome page | `sudo rm /etc/nginx/sites-enabled/default && sudo systemctl restart nginx` |
+| Dashboard says "Database: SQLite" | Check `.env` keys, run `supabase_schema.sql`, then `sudo systemctl restart shopsense`; see `sudo journalctl -u shopsense -n 50` |
 | `setup_ec2.sh` fails on paths | Make sure you cloned into `/home/ubuntu/shopsense` (step 3) |
 
 ## How the sentiment engine works

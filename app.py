@@ -14,20 +14,23 @@ list of at-risk customers to follow up with.
 """
 
 import os
-import sqlite3
 import secrets
 
-from flask import Flask, request, jsonify, render_template, redirect, url_for, g, abort
+from dotenv import load_dotenv
+from flask import Flask, request, jsonify, render_template, redirect, url_for, abort
 from textblob import TextBlob
+
+from storage import create_store
 
 # --------------------------------------------------
 # 1. APP + DATABASE SETUP
 # --------------------------------------------------
 
+load_dotenv()
+
 app = Flask(__name__)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "shopsense.db"))
 
 PRODUCTS = [
     (1, "Wireless Earbuds", "Electronics", 1499, "Bluetooth 5.3 earbuds with 24-hour battery life and noise isolation.", "🎧"),
@@ -48,58 +51,9 @@ SAMPLE_REVIEWS = [
     (6, "Divya", "divya@example.com", 2, "Quality was not up to the mark, the zip broke on day one."),
 ]
 
-
-def get_db():
-    if "db" not in g:
-        g.db = sqlite3.connect(DB_PATH)
-        g.db.row_factory = sqlite3.Row
-    return g.db
-
-
-@app.teardown_appcontext
-def close_db(exception=None):
-    db = g.pop("db", None)
-    if db is not None:
-        db.close()
-
-
-def init_db():
-    db = sqlite3.connect(DB_PATH)
-    db.executescript("""
-        CREATE TABLE IF NOT EXISTS products (
-            id INTEGER PRIMARY KEY,
-            name TEXT NOT NULL,
-            category TEXT NOT NULL,
-            price INTEGER NOT NULL,
-            description TEXT NOT NULL,
-            icon TEXT NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS reviews (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            product_id INTEGER NOT NULL REFERENCES products(id),
-            customer_name TEXT NOT NULL,
-            customer_email TEXT NOT NULL,
-            rating INTEGER NOT NULL,
-            review_text TEXT NOT NULL,
-            sentiment TEXT NOT NULL,
-            polarity REAL NOT NULL,
-            subjectivity REAL NOT NULL,
-            action TEXT NOT NULL,
-            coupon_code TEXT,
-            follow_up_status TEXT NOT NULL DEFAULT 'None',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );
-    """)
-    db.executemany("INSERT OR IGNORE INTO products VALUES (?, ?, ?, ?, ?, ?)", PRODUCTS)
-
-    # Seed a few sample reviews the first time so the dashboard is not empty
-    if db.execute("SELECT COUNT(*) FROM reviews").fetchone()[0] == 0:
-        for product_id, name, email, rating, text in SAMPLE_REVIEWS:
-            save_review(db, product_id, name, email, rating, text)
-
-    db.commit()
-    db.close()
+PRODUCT_COLUMNS = ("id", "name", "category", "price", "description", "icon")
+PRODUCT_LIST = [dict(zip(PRODUCT_COLUMNS, p)) for p in PRODUCTS]
+PRODUCT_BY_ID = {p["id"]: p for p in PRODUCT_LIST}
 
 
 # --------------------------------------------------
@@ -216,20 +170,26 @@ def retention_action(sentiment):
     }
 
 
-def save_review(db, product_id, name, email, rating, text):
+def save_review(product_id, name, email, rating, text):
     sentiment, polarity, subjectivity = analyze_sentiment(text)
     plan = retention_action(sentiment)
 
-    cursor = db.execute(
-        """INSERT INTO reviews (product_id, customer_name, customer_email, rating, review_text,
-                                sentiment, polarity, subjectivity, action, coupon_code, follow_up_status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (product_id, name, email, rating, text, sentiment, polarity, subjectivity,
-         plan["action"], plan["coupon_code"], plan["follow_up_status"]),
-    )
+    review_id = store.insert_review({
+        "product_id": product_id,
+        "customer_name": name,
+        "customer_email": email,
+        "rating": rating,
+        "review_text": text,
+        "sentiment": sentiment,
+        "polarity": polarity,
+        "subjectivity": subjectivity,
+        "action": plan["action"],
+        "coupon_code": plan["coupon_code"],
+        "follow_up_status": plan["follow_up_status"],
+    })
 
     return {
-        "review_id": cursor.lastrowid,
+        "review_id": review_id,
         "sentiment": sentiment,
         "polarity": round(polarity, 2),
         "subjectivity": round(subjectivity, 2),
@@ -237,21 +197,35 @@ def save_review(db, product_id, name, email, rating, text):
     }
 
 
-def product_stats(db):
-    """Per-product review count, average rating and average polarity."""
-    return db.execute("""
-        SELECT p.*,
-               COUNT(r.id)                      AS review_count,
-               ROUND(AVG(r.rating), 1)          AS avg_rating,
-               ROUND(AVG(r.polarity), 2)        AS avg_polarity,
-               SUM(r.sentiment = 'Positive')    AS positive,
-               SUM(r.sentiment = 'Neutral')     AS neutral,
-               SUM(r.sentiment = 'Negative')    AS negative
-        FROM products p
-        LEFT JOIN reviews r ON r.product_id = p.id
-        GROUP BY p.id
-        ORDER BY p.id
-    """).fetchall()
+def summarize(reviews):
+    """Counts and averages for a list of reviews."""
+    count = len(reviews)
+    return {
+        "review_count": count,
+        "avg_rating": round(sum(r["rating"] for r in reviews) / count, 1) if count else None,
+        "avg_polarity": round(sum(r["polarity"] for r in reviews) / count, 2) if count else None,
+        "positive": sum(r["sentiment"] == "Positive" for r in reviews),
+        "neutral": sum(r["sentiment"] == "Neutral" for r in reviews),
+        "negative": sum(r["sentiment"] == "Negative" for r in reviews),
+    }
+
+
+def product_stats(all_reviews):
+    """Each product merged with the summary of its reviews."""
+    stats = []
+    for p in PRODUCT_LIST:
+        mine = [r for r in all_reviews if r["product_id"] == p["id"]]
+        stats.append({**p, **summarize(mine)})
+    return stats
+
+
+# Pick the database (Supabase if configured, otherwise SQLite)
+store = create_store(BASE_DIR, app.logger)
+
+# Seed a few sample reviews the first time so the dashboard is not empty
+if store.count_reviews() == 0:
+    for _pid, _name, _email, _rating, _text in SAMPLE_REVIEWS:
+        save_review(_pid, _name, _email, _rating, _text)
 
 
 # --------------------------------------------------
@@ -260,13 +234,12 @@ def product_stats(db):
 
 @app.route("/")
 def home():
-    return render_template("index.html", products=product_stats(get_db()))
+    return render_template("index.html", products=product_stats(store.list_reviews()))
 
 
 @app.route("/product/<int:product_id>", methods=["GET", "POST"])
 def product(product_id):
-    db = get_db()
-    item = db.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    item = PRODUCT_BY_ID.get(product_id)
     if item is None:
         abort(404)
 
@@ -286,16 +259,15 @@ def product(product_id):
         if not name or not email or not text or rating not in range(1, 6):
             error = "Please fill in your name, email, a rating and your review."
         else:
-            result = save_review(db, product_id, name, email, rating, text)
-            db.commit()
+            try:
+                result = save_review(product_id, name, email, rating, text)
+            except Exception:
+                app.logger.exception("Saving review failed")
+                error = "Sorry, we couldn't save your review right now. Please try again."
 
-    reviews = db.execute(
-        "SELECT * FROM reviews WHERE product_id = ? ORDER BY id DESC", (product_id,)
-    ).fetchall()
+    reviews = store.list_reviews(product_id)
 
-    stats = next(p for p in product_stats(db) if p["id"] == product_id)
-
-    return render_template("product.html", product=item, stats=stats,
+    return render_template("product.html", product=item, stats=summarize(reviews),
                            reviews=reviews, result=result, error=error)
 
 
@@ -305,36 +277,28 @@ def product(product_id):
 
 @app.route("/dashboard")
 def dashboard():
-    db = get_db()
+    all_reviews = store.list_reviews()
 
-    totals = db.execute("""
-        SELECT COUNT(*)                       AS total,
-               SUM(sentiment = 'Positive')    AS positive,
-               SUM(sentiment = 'Neutral')     AS neutral,
-               SUM(sentiment = 'Negative')    AS negative,
-               SUM(follow_up_status = 'Open') AS open_cases
-        FROM reviews
-    """).fetchone()
+    totals = summarize(all_reviews)
+    totals["total"] = totals["review_count"]
+    totals["open_cases"] = sum(r["follow_up_status"] == "Open" for r in all_reviews)
 
-    total = totals["total"] or 1
-    satisfaction = round(100 * (totals["positive"] or 0) / total)
+    satisfaction = round(100 * totals["positive"] / totals["total"]) if totals["total"] else 0
 
-    at_risk = db.execute("""
-        SELECT r.*, p.name AS product_name
-        FROM reviews r JOIN products p ON p.id = r.product_id
-        WHERE r.sentiment = 'Negative'
-        ORDER BY (r.follow_up_status = 'Open') DESC, r.id DESC
-    """).fetchall()
+    at_risk = [
+        {**r, "product_name": PRODUCT_BY_ID.get(r["product_id"], {}).get("name", "Unknown")}
+        for r in all_reviews if r["sentiment"] == "Negative"
+    ]
+    at_risk.sort(key=lambda r: r["follow_up_status"] != "Open")
 
     return render_template("dashboard.html", totals=totals, satisfaction=satisfaction,
-                           products=product_stats(db), at_risk=at_risk)
+                           products=product_stats(all_reviews), at_risk=at_risk,
+                           storage=store.name)
 
 
 @app.route("/dashboard/resolve/<int:review_id>", methods=["POST"])
 def resolve(review_id):
-    db = get_db()
-    db.execute("UPDATE reviews SET follow_up_status = 'Contacted' WHERE id = ?", (review_id,))
-    db.commit()
+    store.mark_contacted(review_id)
     return redirect(url_for("dashboard"))
 
 
@@ -358,7 +322,20 @@ def analyze_text():
     text = text.strip()
     sentiment, polarity, subjectivity = analyze_sentiment(text)
 
+    # Save to the text_analyses table (same as the original SmartText AI)
+    analysis_id = None
+    try:
+        analysis_id = store.save_text_analysis({
+            "input_text": text,
+            "sentiment": sentiment,
+            "polarity": polarity,
+            "subjectivity": subjectivity,
+        })
+    except Exception:
+        app.logger.exception("Saving text analysis failed")
+
     return jsonify({
+        "analysis_id": analysis_id,
         "sentiment": sentiment,
         "polarity": polarity,
         "subjectivity": subjectivity,
@@ -370,11 +347,7 @@ def analyze_text():
 
 @app.route("/health")
 def health():
-    return jsonify({"status": "ok"})
-
-
-# Create tables and sample data on startup
-init_db()
+    return jsonify({"status": "ok", "storage": store.name})
 
 
 if __name__ == "__main__":

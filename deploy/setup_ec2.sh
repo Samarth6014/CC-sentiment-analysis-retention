@@ -16,6 +16,11 @@ python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
 
 
+if [ ! -f .env ]; then
+    cp .env.example .env
+    echo "==> Created .env: add your Supabase keys there (optional, SQLite is used otherwise)"
+fi
+
 echo "==> Setting up the systemd service (gunicorn)"
 sudo cp deploy/shopsense.service /etc/systemd/system/shopsense.service
 sudo systemctl daemon-reload

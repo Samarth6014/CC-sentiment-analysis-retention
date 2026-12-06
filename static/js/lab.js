@@ -87,7 +87,8 @@ analyzeBtn.addEventListener("click", async () => {
             data.sentiment;
 
         document.getElementById("saveMessage").textContent =
-            `If this were a product review, ShopSense would trigger: ${data.retention_action}.`;
+            `If this were a product review, ShopSense would trigger: ${data.retention_action}.` +
+            (data.analysis_id ? ` Saved to database (ID ${data.analysis_id}).` : "");
 
         // Sentiment badge colors
         const badge = document.getElementById("sentimentBadge");
